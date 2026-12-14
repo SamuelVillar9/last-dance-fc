@@ -411,3 +411,58 @@ test('mobile player comparison works while player cards are unavailable',async({
  const png=await page.request.get('/api/player-card?player=player-7&style=elite');
  expect(png.status()).toBe(404);
 });
+
+test('acta shows the selected fixture call-up without marking or changing participants',async({page})=>{
+ await page.setViewportSize({width:375,height:812});
+ const user={id:'00000000-0000-0000-0000-000000000001',aud:'authenticated',role:'authenticated',email:'admin@test.invalid',app_metadata:{provider:'email'},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
+ const token='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'+Buffer.from(JSON.stringify({sub:user.id,exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')+'.fake-test-signature';
+ const players=['Confirmado','Duda','Ausente','Pendiente','Baja'].map((name,i)=>({id:'player-'+i,name,number:i+1,active:i!==4,position:null,photo_url:null}));
+ const matches=['partido-a','partido-b','partido-c'].map((key,i)=>({key,round:i+1,home:'LAST DANCE',away:'Rival '+i,date:'2026-12-01',status:'played',homeScore:1,awayScore:0}));
+ const availability=[['partido-a',0,'yes'],['partido-a',1,'maybe'],['partido-a',2,'no'],['partido-a',4,'yes'],['partido-b',1,'yes']].map(([match_key,i,status])=>({match_key,player_id:players[i].id,status}));
+ let failNext=false;
+ let writes=0;
+ await page.route('http://127.0.0.1:55555/**',async route=>{
+  const request=route.request(),url=request.url();
+  const headers={'access-control-allow-origin':'*','access-control-allow-methods':'*','access-control-allow-headers':'*'};
+  if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  let body=[],status=200;
+  if(url.includes('/auth/v1/token'))body={access_token:token,refresh_token:'test-refresh',token_type:'bearer',expires_in:3600,user};
+  else if(url.includes('/auth/v1/user'))body=user;
+  else if(url.includes('/rest/v1/admins'))body={user_id:user.id};
+  else if(url.includes('/rest/v1/players'))body=players;
+  else if(url.includes('/rest/v1/league_snapshots'))body=[{data:{matches}}];
+  else if(url.includes('/rest/v1/report_drafts')&&request.method()!=='GET')writes++;
+  else if(url.includes('/rpc/team_portal')){
+   expect(request.postDataJSON()).toEqual({p_action:'dashboard'});
+   if(failNext){status=500;failNext=false;body={message:'Test temporal error'};}
+   else body={pending:false,admin:true,availability};
+  }
+  await route.fulfill({status,headers,json:body});
+ });
+ await adminLogin(page,user.email);
+ const part=page.getByLabel('Partido',{exact:true});
+ const callup=page.getByRole('region',{name:'Convocatoria del partido'});
+ await part.selectOption('partido-a');
+ const yes=callup.locator('.availability-group').filter({has:page.getByRole('heading',{name:'Voy 2',exact:true})});
+ await expect(yes.getByText('#1 Confirmado')).toBeVisible();
+ await expect(yes.getByText('#5 Baja')).toBeVisible();
+ await expect(callup.getByText('#2 Duda')).toBeVisible();
+ await expect(callup.getByText('#3 Ausente')).toBeVisible();
+ await expect(callup.getByText('#4 Pendiente')).toBeVisible();
+ const played=page.getByRole('checkbox',{name:'#1 Confirmado'});
+ await expect(played).not.toBeChecked();
+ await played.check();
+ await expect(played).toBeChecked();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ failNext=true;
+ await part.selectOption('partido-b');
+ await expect(callup.getByText('No se pudo cargar la convocatoria.',{exact:false})).toBeVisible();
+ await callup.getByRole('button',{name:'Reintentar'}).click();
+ await expect(callup.getByRole('heading',{name:'Voy 1',exact:true})).toBeVisible();
+ await expect(callup.getByText('#2 Duda')).toBeVisible();
+ await expect(played).not.toBeChecked();
+ await part.selectOption('partido-c');
+ await expect(callup.getByText('No hay respuestas registradas para este partido.')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Importar acontecimientos del directo'})).toBeVisible();
+ expect(writes).toBe(0);
+});
