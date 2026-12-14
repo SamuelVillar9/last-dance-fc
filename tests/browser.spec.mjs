@@ -440,7 +440,7 @@ test('acta shows the selected fixture call-up without marking or changing partic
   await route.fulfill({status,headers,json:body});
  });
  await adminLogin(page,user.email);
- const part=page.getByLabel('Partido',{exact:true});
+ const part=page.getByRole('combobox',{name:'Partido',exact:true});
  const callup=page.getByRole('region',{name:'Convocatoria del partido'});
  await part.selectOption('partido-a');
  const yes=callup.locator('.availability-group').filter({has:page.getByRole('heading',{name:'Voy 2',exact:true})});
